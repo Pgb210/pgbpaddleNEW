@@ -573,9 +573,8 @@ async function api(path, options = {}) {
 async function fetchBookings() {
   const role = currentRole;
   try {
-    const res = await fetch('/api/bookings', { cache: 'no-store' });
-    if (!res.ok) throw new Error(`fetch failed (${res.status})`);
-    const rows = await res.json();
+    const path = role === 'admin' ? '/api/bookings?view=admin' : '/api/bookings';
+    const rows = await api(path);
     if (currentRole !== role) return;
     allBookings = rows;
     availabilityLoaded = true;
@@ -585,6 +584,11 @@ async function fetchBookings() {
   } catch(e) {
     if (currentRole !== role) return;
     availabilityLoaded = false;
+    allBookings = [];
+    renderAll();
+    if (role === 'admin') {
+      document.getElementById('bookingsBody').innerHTML = `<div class="state-msg">${escHtml(e.message)}</div>`;
+    }
     document.getElementById('bookBtn').disabled = true;
     document.getElementById('slotsList').innerHTML = '<div class="state-msg">Availability could not be loaded. Please refresh before booking.</div>';
     showToast('❌ Could not load bookings. Please refresh.');
@@ -834,17 +838,19 @@ function renderSlots() {
 
 function renderBookingsPanel() {
   const body = document.getElementById('bookingsBody');
+  if (currentRole !== 'admin') {
+    body.replaceChildren();
+    return;
+  }
   const bks = getBookingsForDate(selectedDate).filter(booking => booking.status !== 'PENDING');
   document.getElementById('bookingsDateLabel').textContent = fmt(selectedDate);
   document.getElementById('bookingsCount').textContent = bks.length;
   if (bks.length === 0) { body.innerHTML = '<div class="state-msg">No bookings yet for this day.</div>'; return; }
   const sorted = [...bks].sort((a,b) => a.slot_time.localeCompare(b.slot_time));
-  const isAdmin = currentRole === 'admin';
   body.innerHTML = `
     <table class="bookings-table">
       <thead><tr>
-        <th>Time</th><th>Name</th>
-        ${isAdmin ? '<th>Email</th><th></th>' : ''}
+        <th>Time</th><th>Name</th><th>Email</th><th></th>
       </tr></thead>
       <tbody>
         ${sorted.map(b => {
@@ -855,7 +861,8 @@ function renderBookingsPanel() {
           <tr>
             <td style="font-family:var(--mono);font-size:12px;">${timeLabel}</td>
             <td style="font-weight:500;">${escHtml(b.name)}</td>
-            ${isAdmin ? `<td style="color:var(--muted);font-size:12px;">${escHtml(b.email||'—')}</td><td><button class="btn-cancel" onclick="deleteBooking('${b.id}')">Cancel</button></td>` : ''}
+            <td style="color:var(--muted);font-size:12px;">${escHtml(b.email||'—')}</td>
+            <td><button class="btn-cancel" onclick="deleteBooking('${b.id}')">Cancel</button></td>
           </tr>`;
         }).join('')}
       </tbody>
