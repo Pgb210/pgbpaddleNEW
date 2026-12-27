@@ -3,7 +3,7 @@ import type { Config } from "@netlify/functions";
 import { asc, eq } from "drizzle-orm";
 import { getDb } from "../../db/index.js";
 import { bookingRequests, bookings } from "../../db/schema.js";
-import { getRole, requireAdmin } from "../lib/auth.js";
+import { requireAdmin } from "../lib/auth.js";
 import { checkAvailability, lockDate, serializeBooking, validateBooking } from "../lib/booking.js";
 import { sendConfirmationEmail } from "../lib/email.js";
 import { ApiError, checkOrigin, handleError, json, readBody } from "../lib/http.js";
@@ -12,17 +12,22 @@ export default async (request: Request) => {
   try {
     checkOrigin(request);
     if (request.method === "GET") {
-      const role = await getRole(request);
+      const adminView = new URL(request.url).searchParams.get("view") === "admin";
+      if (adminView) await requireAdmin(request);
       const db = getDb();
       const availability = await db.transaction(async transaction => {
-        const rows = await transaction.select().from(bookings).orderBy(asc(bookings.bookingDate), asc(bookings.slotTime));
+        const times = {
+          booking_date: bookings.bookingDate, slot_time: bookings.slotTime, end_time: bookings.endTime,
+        };
+        const confirmed = transaction.select(adminView ? {
+          ...times, id: bookings.id, name: bookings.name, email: bookings.email,
+        } : times).from(bookings).orderBy(asc(bookings.bookingDate), asc(bookings.slotTime));
+        const rows = await confirmed;
         const holds = await transaction.select({
           booking_date: bookingRequests.bookingDate, slot_time: bookingRequests.slotTime,
           end_time: bookingRequests.endTime, status: bookingRequests.status,
         }).from(bookingRequests).where(eq(bookingRequests.status, "PENDING"));
-        return [...rows.map(booking => role ? serializeBooking(booking) : {
-          booking_date: booking.bookingDate, slot_time: booking.slotTime, end_time: booking.endTime,
-        }), ...holds];
+        return [...rows, ...holds];
       }, { isolationLevel: "repeatable read", accessMode: "read only" });
       return json(availability);
     }
